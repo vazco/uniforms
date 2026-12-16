@@ -128,7 +128,7 @@ export default class JSONSchemaBridge extends Bridge {
 
     this.provideDefaultLabelFromFieldName = provideDefaultLabelFromFieldName;
     this.schema = resolveRefIfNeeded(schema, schema);
-    this._compiledSchema = { '': this.schema };
+    this._compiledSchema = {};
     this.validator = validator;
 
     // Memoize for performance and referential equality.
@@ -189,13 +189,20 @@ export default class JSONSchemaBridge extends Bridge {
   }
 
   getField(name: string) {
+    this._compiledSchema[''] ??= this.compileDefinition(this.schema, {
+      ...this.schema,
+    });
+
     return joinName(null, name).reduce((definition, next, index, array) => {
       const prevName = joinName(array.slice(0, index));
       const nextName = joinName(prevName, next);
-      const definitionCache = (this._compiledSchema[nextName] ??= {});
+      const parentCache = this._compiledSchema[prevName];
+      const definitionCache: Record<string, any> = (this._compiledSchema[
+        nextName
+      ] ??= {});
       definitionCache.isRequired = !!(
         definition.required?.includes(next) ||
-        this._compiledSchema[prevName].required?.includes(next)
+        parentCache.required?.includes(next)
       );
 
       if (next === '$' || next === '' + parseInt(next, 10)) {
@@ -205,8 +212,10 @@ export default class JSONSchemaBridge extends Bridge {
           : definition.items;
         fieldInvariant(name, !!definition);
       } else if (definition.type === 'object') {
-        fieldInvariant(name, !!definition.properties);
-        definition = definition.properties[joinName.unescape(next)];
+        const property = joinName.unescape(next);
+        definition =
+          definition.properties?.[property] ??
+          parentCache.properties?.[property];
         fieldInvariant(name, !!definition);
       } else {
         let nextFound = false;
@@ -229,39 +238,45 @@ export default class JSONSchemaBridge extends Bridge {
       }
 
       definition = resolveRefIfNeeded(definition, this.schema);
-
-      // Naive computation of combined type, properties and required.
-      const required = definition.required ? definition.required.slice() : [];
-      const properties = definition.properties
-        ? Object.assign({}, definition.properties)
-        : {};
-
-      partialNames.forEach(partialName => {
-        definition[partialName]?.forEach((partial: any) => {
-          partial = resolveRefIfNeeded(partial as UnknownObject, this.schema);
-
-          if (partial.required) {
-            required.push(...partial.required);
-          }
-
-          Object.assign(properties, partial.properties);
-
-          if (!definitionCache.type && partial.type) {
-            definitionCache.type = partial.type;
-          }
-        });
-      });
-
-      if (required.length > 0) {
-        definitionCache.required = required;
-      }
-
-      if (!isEmpty(properties)) {
-        definitionCache.properties = properties;
-      }
-
+      this.compileDefinition(definition, definitionCache);
       return definition;
     }, this.schema);
+  }
+
+  private compileDefinition(
+    definition: Record<string, any>,
+    definitionCache: Record<string, any>,
+  ) {
+    const required = definition.required ? definition.required.slice() : [];
+    const properties = definition.properties
+      ? Object.assign({}, definition.properties)
+      : {};
+
+    partialNames.forEach(partialName => {
+      definition[partialName]?.forEach((partial: any) => {
+        partial = resolveRefIfNeeded(partial as UnknownObject, this.schema);
+
+        if (partial.required) {
+          required.push(...partial.required);
+        }
+
+        Object.assign(properties, partial.properties);
+
+        if (!definitionCache.type && partial.type) {
+          definitionCache.type = partial.type;
+        }
+      });
+    });
+
+    if (required.length > 0) {
+      definitionCache.required = required;
+    }
+
+    if (!isEmpty(properties)) {
+      definitionCache.properties = properties;
+    }
+
+    return definitionCache;
   }
 
   getInitialValue(name: string): any {
