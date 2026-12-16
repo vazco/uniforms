@@ -684,6 +684,58 @@ describe('JSONSchemaBridge', () => {
       );
     });
 
+    it.each(['allOf', 'anyOf', 'oneOf'])(
+      'resolves fields listed by explicitly typed %s objects',
+      composition => {
+        const localBridge = new JSONSchemaBridge({
+          schema: {
+            type: 'object',
+            properties: {
+              person: {
+                type: 'object',
+                properties: { age: { type: 'number' } },
+                [composition]: [{ $ref: '#/definitions/base' }],
+              },
+            },
+            definitions: {
+              base: {
+                properties: { name: { type: 'string' } },
+                required: ['name'],
+              },
+            },
+          },
+          validator,
+        });
+
+        expect(localBridge.getSubfields('person')).toEqual(['age', 'name']);
+        expect(localBridge.getType('person.name')).toBe(String);
+        expect(localBridge.getType('person.age')).toBe(Number);
+        expect(localBridge.getProps('person.name').required).toBe(true);
+        expect(() => localBridge.getField('person.missing')).toThrow(
+          /Field not found in schema/,
+        );
+      },
+    );
+
+    it('resolves the fields of an explicitly typed root with composed properties', () => {
+      const localBridge = new JSONSchemaBridge({
+        schema: {
+          type: 'object',
+          allOf: [
+            {
+              properties: { active: { type: 'boolean' } },
+              required: ['active'],
+            },
+          ],
+        },
+        validator,
+      });
+
+      expect(localBridge.getSubfields()).toEqual(['active']);
+      expect(localBridge.getType('active')).toBe(Boolean);
+      expect(localBridge.getProps('active').required).toBe(true);
+    });
+
     it('returns correct definition (allOf with $ref)', () => {
       expect(bridge.getField('shippingAddress.street')).toEqual({
         type: 'string',
